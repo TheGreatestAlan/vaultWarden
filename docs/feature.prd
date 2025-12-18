@@ -1,0 +1,284 @@
+Below is a **clean, agent-ready PRD** you can hand directly to a coding / infra agent.
+It is written to be **deterministic, auditable, and production-oriented**, not tutorial fluff.
+
+---
+
+# PRD: Self-Hosted Secure Secrets Vault (Vaultwarden on DigitalOcean)
+
+## 1. Objective
+
+Deploy a **self-hosted, zero-knowledge secrets vault** compatible with Bitwarden clients, accessible from any browser, with strong security guarantees, minimal operational overhead, and long-term survivability.
+
+The system **must**:
+
+* Run on an existing **DigitalOcean droplet (Ubuntu 22.04 LTS)**
+* Use **Docker containers**
+* Serve a **web UI + API**
+* Enforce **end-to-end encryption**
+* Support **2FA**
+* Be **fully under owner control**
+* Be easy to back up and migrate in the future
+
+---
+
+## 2. Non-Goals
+
+* Multi-user enterprise features
+* Custom UI development
+* Writing cryptography from scratch
+* High availability / clustering
+* CI/CD pipelines
+
+---
+
+## 3. Technology Decisions (Locked)
+
+| Area                | Decision                                    |
+| ------------------- | ------------------------------------------- |
+| Vault software      | **Vaultwarden** (Bitwarden-compatible, OSS) |
+| OS                  | Ubuntu **22.04 LTS**                        |
+| Container runtime   | Docker + Docker Compose                     |
+| Reverse proxy / TLS | **Caddy v2** (automatic HTTPS)              |
+| Database            | SQLite (default Vaultwarden)                |
+| Authentication      | Bitwarden auth + user-level 2FA             |
+| Hosting             | Existing DigitalOcean droplet               |
+| DNS                 | User-owned domain/subdomain                 |
+
+---
+
+## 4. Security Model (Must Be Preserved)
+
+### 4.1 Encryption Boundary
+
+* All encryption/decryption happens **client-side** (browser, extension, mobile app)
+* Server stores **only encrypted blobs**
+* Server **never** receives plaintext secrets or master password
+
+### 4.2 Threat Assumptions
+
+* Assume server **can be compromised**
+* Assume backups **can be stolen**
+* Secrets must remain confidential regardless
+
+### 4.3 Required Controls
+
+* HTTPS only
+* Strong master password (user responsibility)
+* User-level 2FA enabled
+* Admin interface protected with token
+* Signups disabled after initial user creation
+
+---
+
+## 5. Functional Requirements
+
+### 5.1 User Capabilities
+
+* Access vault via browser web UI
+* Use Bitwarden browser extensions
+* Use Bitwarden mobile apps
+* Store:
+
+  * Passwords
+  * Secure notes
+  * Bank account details
+  * Small file attachments
+
+### 5.2 Admin Capabilities
+
+* Disable public signups
+* Access `/admin` endpoint securely
+* View server metadata only (no secrets)
+* Rotate admin token
+
+---
+
+## 6. Infrastructure Requirements
+
+### 6.1 Droplet Preconditions
+
+Agent must verify:
+
+* Ubuntu **22.04 LTS**
+* SSH access via key
+* Sudo privileges
+* Domain DNS `A` record points to droplet IP
+
+### 6.2 Network
+
+* Ports exposed: **80, 443**
+* Firewall enabled (UFW)
+* SSH allowed
+
+---
+
+## 7. Container Architecture
+
+```
+[ Internet ]
+     |
+   HTTPS
+     |
+[ Caddy ]
+     |
+[ Vaultwarden ]
+     |
+[ Encrypted SQLite + Attachments ]
+```
+
+Containers:
+
+* `vaultwarden/server:latest`
+* `caddy:2`
+
+---
+
+## 8. Configuration Requirements (Hard Rules)
+
+### 8.1 Vaultwarden
+
+* Configuration via **environment variables only**
+* `DOMAIN` **must** be set to public HTTPS URL
+* `SIGNUPS_ALLOWED=false` after initial user creation
+* `WEBSOCKET_ENABLED=true`
+* Timezone set correctly
+
+### 8.2 Admin Token
+
+* Must be **Argon2-hashed**
+* Generated via `vaultwarden hash`
+* `$` characters escaped for Docker Compose
+* Admin endpoint only accessible over HTTPS
+
+---
+
+## 9. Deliverables (Agent Must Produce)
+
+### 9.1 Files
+
+* `docker-compose.yml`
+* `Caddyfile`
+* Directory structure:
+
+  ```
+  ~/vaultwarden/
+    ├── docker-compose.yml
+    ├── vw-data/
+    └── caddy/
+        └── Caddyfile
+  ```
+
+### 9.2 Running Services
+
+* `vaultwarden` container running
+* `caddy` container running
+* HTTPS certificate valid
+* Web vault reachable at `https://<domain>`
+
+---
+
+## 10. Step-By-Step Execution Requirements (Agent Checklist)
+
+### Phase 1: System Prep
+
+* Update OS packages
+* Enable UFW
+* Allow SSH, HTTP, HTTPS
+* Install Docker
+* Install Docker Compose
+* Verify versions
+
+### Phase 2: Deployment
+
+* Create directory structure
+* Create Docker Compose file
+* Create Caddyfile
+* Start containers
+* Confirm HTTPS
+
+### Phase 3: Initialization
+
+* Temporarily allow signups
+* Create first user via web UI
+* Disable signups
+* Recreate container
+
+### Phase 4: Admin Setup
+
+* Generate hashed admin token
+* Apply token to environment
+* Recreate container
+* Confirm `/admin` access
+
+### Phase 5: Hardening
+
+* Enable user-level 2FA
+* Verify no plaintext secrets exist server-side
+* Verify backups possible
+
+---
+
+## 11. Backup Requirements (Mandatory)
+
+### 11.1 Data to Back Up
+
+* `vw-data/` directory (database + attachments)
+
+### 11.2 Properties
+
+* Backups may be stored off-site
+* Encryption already applied at application level
+* Backups must be automatable
+
+---
+
+## 12. Acceptance Criteria (Definition of Done)
+
+System is accepted when:
+
+* [ ] Web vault loads over HTTPS
+* [ ] User can log in from browser
+* [ ] Bitwarden extension connects to self-hosted server
+* [ ] Secrets persist after container restart
+* [ ] Signups are disabled
+* [ ] `/admin` requires token
+* [ ] Server cannot view decrypted secrets
+* [ ] Backup archive can be created successfully
+
+---
+
+## 13. Longevity & Migration Guarantees
+
+The solution **must allow**:
+
+* Export of vault contents
+* Migration to Bitwarden cloud
+* Migration to KeePass or other formats
+* Operation without vendor lock-in
+
+---
+
+## 14. Explicit Constraints (Do Not Violate)
+
+* ❌ Do not expose Vaultwarden directly to the internet without TLS
+* ❌ Do not enable admin without HTTPS
+* ❌ Do not store master password anywhere
+* ❌ Do not rely on `config.json` as primary config
+* ❌ Do not enable signups permanently
+
+---
+
+## 15. Success Metric
+
+> The owner can retrieve sensitive information from **any browser, anywhere**, with confidence that **no third party (including the server itself)** can read the data.
+
+---
+
+If you want next:
+
+* I can turn this into a **machine-readable task list (YAML / JSON)** for an autonomous agent
+* Or generate a **fully hardened docker-compose** with logging, rate-limits, and backup cron
+* Or extend this PRD to include **secure document storage** alongside Vaultwarden
+
+Just say which direction.
+
